@@ -12,20 +12,70 @@ class TicTacToeApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Tic Tac Toe',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF7351FF),
-          primary: const Color(0xFF7351FF),
-          secondary: const Color(0xFFF6C101),
+    return AppLifecycleReactor(
+      child: MaterialApp(
+        title: 'Tic Tac Toe',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xFF7351FF),
+            primary: const Color(0xFF7351FF),
+            secondary: const Color(0xFFF6C101),
+          ),
+          useMaterial3: true,
         ),
-        useMaterial3: true,
+        home: const ModeSelectScreen(),
       ),
-      home: const ModeSelectScreen(),
     );
   }
+}
+
+/// Watches the app lifecycle (backgrounded / resumed / closed) and tells
+/// the SoundService to pause, resume, or fully stop the background music
+/// accordingly. Wrapping the whole MaterialApp keeps this alive across
+/// every screen, regardless of navigation.
+class AppLifecycleReactor extends StatefulWidget {
+  final Widget child;
+  const AppLifecycleReactor({super.key, required this.child});
+
+  @override
+  State<AppLifecycleReactor> createState() => _AppLifecycleReactorState();
+}
+
+class _AppLifecycleReactorState extends State<AppLifecycleReactor>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final sound = SoundService.instance;
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+        sound.pauseMusicForBackground();
+        break;
+      case AppLifecycleState.resumed:
+        sound.resumeMusicIfNeeded();
+        break;
+      case AppLifecycleState.detached:
+        sound.stopMusicCompletely();
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Singleton sound service: handles SFX + looping background music,
@@ -47,8 +97,41 @@ class SoundService {
     final prefs = await SharedPreferences.getInstance();
     sfxEnabled = prefs.getBool('sfxEnabled') ?? true;
     musicEnabled = prefs.getBool('musicEnabled') ?? true;
+
     await _musicPlayer.setReleaseMode(ReleaseMode.loop);
     await _musicPlayer.setVolume(0.4);
+
+    // Music holds normal audio focus (it's the "main" audio in the app).
+    await _musicPlayer.setAudioContext(const AudioContext(
+      android: AudioContextAndroid(
+        isSpeakerphoneOn: false,
+        stayAwake: false,
+        contentType: AndroidContentType.music,
+        usageType: AndroidUsageType.media,
+        audioFocus: AndroidAudioFocus.gain,
+      ),
+      iOS: AudioContextIOS(
+        category: AVAudioSessionCategory.playback,
+        options: {AVAudioSessionOptions.mixWithOthers},
+      ),
+    ));
+
+    // SFX must NOT request audio focus, or every tap/win sound will
+    // silently pause the music at the OS level.
+    await _sfxPlayer.setAudioContext(const AudioContext(
+      android: AudioContextAndroid(
+        isSpeakerphoneOn: false,
+        stayAwake: false,
+        contentType: AndroidContentType.sonification,
+        usageType: AndroidUsageType.assistanceSonification,
+        audioFocus: AndroidAudioFocus.none,
+      ),
+      iOS: AudioContextIOS(
+        category: AVAudioSessionCategory.ambient,
+        options: {AVAudioSessionOptions.mixWithOthers},
+      ),
+    ));
+
     _initialized = true;
   }
 
@@ -58,6 +141,23 @@ class SoundService {
     if (musicEnabled) {
       await _musicPlayer.play(AssetSource('sounds/background_music.ogg'));
     }
+  }
+
+  Future<void> pauseMusicForBackground() async {
+    if (_musicStarted) {
+      await _musicPlayer.pause();
+    }
+  }
+
+  Future<void> resumeMusicIfNeeded() async {
+    if (musicEnabled && _musicStarted) {
+      await _musicPlayer.resume();
+    }
+  }
+
+  Future<void> stopMusicCompletely() async {
+    await _musicPlayer.stop();
+    _musicStarted = false;
   }
 
   Future<void> _playSfx(String fileName) async {
