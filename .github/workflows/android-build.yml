@@ -1,0 +1,112 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ "main", "master" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: 'stable'
+        cache: true
+
+    - name: Create Android scaffolding
+      run: flutter create --platforms=android .
+
+    - name: Decode Keystore
+      run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > android/app/upload-keystore.jks
+
+    - name: Create key.properties
+      run: |
+        cat << 'PROP_EOF' > android/key.properties
+        storePassword=${{ secrets.KEYSTORE_PASSWORD }}
+        keyPassword=${{ secrets.KEY_PASSWORD }}
+        keyAlias=${{ secrets.KEY_ALIAS }}
+        storeFile=upload-keystore.jks
+        storeType=PKCS12
+        PROP_EOF
+
+    - name: Write release signing config (full file, no patching)
+      run: |
+        cat << 'GRADLE_EOF' > android/app/build.gradle.kts
+        import java.util.Properties
+        import java.io.FileInputStream
+
+        plugins {
+            id("com.android.application")
+            id("kotlin-android")
+            id("dev.flutter.flutter-gradle-plugin")
+        }
+
+        val keystoreProperties = Properties()
+        val keystorePropertiesFile = rootProject.file("key.properties")
+        if (keystorePropertiesFile.exists()) {
+            keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+        }
+
+        android {
+            namespace = "com.kainuwa.tictac.tictactoe"
+            compileSdk = flutter.compileSdkVersion
+            ndkVersion = flutter.ndkVersion
+
+            compileOptions {
+                sourceCompatibility = JavaVersion.VERSION_17
+                targetCompatibility = JavaVersion.VERSION_17
+            }
+
+            kotlinOptions {
+                jvmTarget = JavaVersion.VERSION_17.toString()
+            }
+
+            defaultConfig {
+                applicationId = "com.kainuwa.tictac.tictactoe"
+                minSdk = flutter.minSdkVersion
+                targetSdk = flutter.targetSdkVersion
+                versionCode = flutter.versionCode
+                versionName = flutter.versionName
+            }
+
+            signingConfigs {
+                create("release") {
+                    keyAlias = keystoreProperties["keyAlias"] as String?
+                    keyPassword = keystoreProperties["keyPassword"] as String?
+                    storeFile = keystoreProperties["storeFile"]?.let { file(it) }
+                    storePassword = keystoreProperties["storePassword"] as String?
+                    storeType = keystoreProperties["storeType"] as String? ?: "jks"
+                }
+            }
+
+            buildTypes {
+                release {
+                    signingConfig = signingConfigs.getByName("release")
+                }
+            }
+        }
+
+        flutter {
+            source = "../.."
+        }
+        GRADLE_EOF
+
+    - name: Generate launcher icons
+      run: |
+        flutter pub get
+        dart run flutter_launcher_icons
+
+    - run: flutter build apk --release
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: app-release-apk
+        path: build/app/outputs/flutter-apk/app-release.apk
