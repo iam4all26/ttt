@@ -65,10 +65,6 @@ jobs:
                 targetCompatibility = JavaVersion.VERSION_17
             }
 
-            kotlinOptions {
-                jvmTarget = JavaVersion.VERSION_17.toString()
-            }
-
             defaultConfig {
                 applicationId = "com.kainuwa.tictac.tictactoe"
                 minSdk = flutter.minSdkVersion
@@ -92,6 +88,10 @@ jobs:
                     signingConfig = signingConfigs.getByName("release")
                 }
             }
+        }
+
+        kotlin {
+            jvmToolchain(17)
         }
 
         flutter {
