@@ -102,7 +102,7 @@ class SoundService {
     await _musicPlayer.setVolume(0.4);
 
     // Music holds normal audio focus (it's the "main" audio in the app).
-    await _musicPlayer.setAudioContext(const AudioContext(
+    await _musicPlayer.setAudioContext(AudioContext(
       android: AudioContextAndroid(
         isSpeakerphoneOn: false,
         stayAwake: false,
@@ -118,7 +118,7 @@ class SoundService {
 
     // SFX must NOT request audio focus, or every tap/win sound will
     // silently pause the music at the OS level.
-    await _sfxPlayer.setAudioContext(const AudioContext(
+    await _sfxPlayer.setAudioContext(AudioContext(
       android: AudioContextAndroid(
         isSpeakerphoneOn: false,
         stayAwake: false,
